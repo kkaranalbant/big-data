@@ -15,7 +15,5 @@ docker exec spark pip install scikit-learn mlflow
 echo "Adım 5 - ML Modelleri çalıştırılıyor..."
 docker exec spark /opt/spark/bin/spark-submit --packages io.delta:delta-spark_2.12:3.2.0 /notebooks/ml_models.py
 
-echo "Adım 6 - Dashboard oluşturuluyor..."
-docker exec spark /opt/spark/bin/spark-submit --packages io.delta:delta-spark_2.12:3.2.0 /notebooks/dashboard.py
-
-echo "Pipeline başarıyla tamamlandı! Dashboard'u notebooks/dashboard.html dosyasından açabilirsiniz."
+echo "Pipeline başarıyla tamamlandı!"
+echo "Görselleştirme için notebooks/databricks_dashboard.py dosyasını Databricks ortamına import edin."
