@@ -35,7 +35,9 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import LinearSVC
 from sklearn.model_selection import train_test_split
-from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, confusion_matrix
+from sklearn.metrics import (accuracy_score, f1_score, precision_score, recall_score,
+                             confusion_matrix, roc_auc_score, roc_curve, auc)
+from sklearn.preprocessing import label_binarize
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 import pandas as pd
@@ -44,12 +46,12 @@ import numpy as np
 # COMMAND ----------
 
 # Silver tablosunu oku
-silver_df = spark.read.format("delta").load(SILVER_PATH)
+silver_df = spark.read.format("parquet").load(SILVER_PATH)
 silver_df = silver_df.withColumn("InvoiceDate", to_timestamp(col("timestamp"), "yyyy-MM-dd HH:mm:ss"))
 pdf = silver_df.toPandas()
 
 # Gold tablosunu oku
-gold_df = spark.read.format("delta").load(GOLD_PATH).toPandas().dropna()
+gold_df = spark.read.format("parquet").load(GOLD_PATH).toPandas().dropna()
 
 print(f"Silver satır sayısı: {len(pdf):,}")
 print(f"Gold satır sayısı:   {len(gold_df):,}")
@@ -88,19 +90,34 @@ models = {
     "LinearSVC": LinearSVC(max_iter=1000, random_state=42)
 }
 
+classes = sorted(gold_df["segment"].unique())
+
 results = {}
 fitted_models = {}
 
 for name, model in models.items():
     model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
-    acc = accuracy_score(y_test, y_pred)
-    f1 = f1_score(y_test, y_pred, average="weighted")
+    acc  = accuracy_score(y_test, y_pred)
+    f1   = f1_score(y_test, y_pred, average="weighted")
     prec = precision_score(y_test, y_pred, average="weighted")
-    rec = recall_score(y_test, y_pred, average="weighted")
-    results[name] = {"accuracy": round(acc, 4), "f1_score": round(f1, 4), "precision": round(prec, 4), "recall": round(rec, 4)}
-    fitted_models[name] = (model, y_pred)
-    print(f"{name}: accuracy={acc:.4f}, f1={f1:.4f}, precision={prec:.4f}, recall={rec:.4f}")
+    rec  = recall_score(y_test, y_pred, average="weighted")
+    if hasattr(model, "predict_proba"):
+        raw_scores = model.predict_proba(X_test)
+    else:
+        df = model.decision_function(X_test)
+        exp = np.exp(df - df.max(axis=1, keepdims=True))
+        raw_scores = exp / exp.sum(axis=1, keepdims=True)
+    model_classes   = list(model.classes_)
+    test_classes    = sorted(y_test.unique())
+    col_idx         = [model_classes.index(c) for c in test_classes]
+    y_score_aligned = raw_scores[:, col_idx]
+    y_score_aligned = y_score_aligned / y_score_aligned.sum(axis=1, keepdims=True)
+    roc_auc = roc_auc_score(y_test, y_score_aligned, multi_class="ovr", average="weighted")
+    results[name] = {"accuracy": round(acc, 4), "f1_score": round(f1, 4),
+                     "precision": round(prec, 4), "recall": round(rec, 4), "auc_roc": round(roc_auc, 4)}
+    fitted_models[name] = (model, y_pred, y_score_aligned, test_classes)
+    print(f"{name}: accuracy={acc:.4f}, f1={f1:.4f}, auc_roc={roc_auc:.4f}")
 
 results_df = pd.DataFrame(results).T
 print("\n=== MODEL SONUÇLARI ===")
@@ -294,7 +311,7 @@ plt.show()
 
 fig, ax = plt.subplots(figsize=(8, 7))
 best_pred = fitted_models["LogisticRegression"][1]
-cm = confusion_matrix(y_test, best_pred)
+cm = confusion_matrix(y_test, best_pred)  # noqa: E501 — tuple index 1 = y_pred
 
 im = ax.imshow(cm, cmap="Blues", aspect="auto")
 ax.set_title("Confusion Matrix — Logistic Regression", fontsize=14, fontweight="bold", pad=15)
@@ -317,6 +334,42 @@ plt.show()
 # COMMAND ----------
 
 # MAGIC %md
+# MAGIC ## 📈 Grafik 8 — ROC Curve (Micro-Average)
+# MAGIC predict_proba destekleyen modellerin ROC eğrisi karşılaştırması.
+
+# COMMAND ----------
+
+y_test_bin = label_binarize(y_test, classes=classes)
+
+fig, ax = plt.subplots(figsize=(10, 7))
+
+roc_colors = ["#4A90D9", "#F5A623", "#7ED321", "#9B59B6"]
+color_idx = 0
+
+for name, (model, _, y_score_aligned, test_cls) in fitted_models.items():
+    if not hasattr(model, "predict_proba"):
+        continue
+    y_test_bin = label_binarize(y_test, classes=test_cls)
+    fpr_all, tpr_all, _ = roc_curve(y_test_bin.ravel(), y_score_aligned.ravel())
+    roc_auc_val = auc(fpr_all, tpr_all)
+    ax.plot(fpr_all, tpr_all, linewidth=2.5, color=roc_colors[color_idx],
+            label=f"{name}  (AUC = {roc_auc_val:.4f})")
+    color_idx += 1
+
+ax.plot([0, 1], [0, 1], "k--", linewidth=1.5, label="Random Classifier (AUC = 0.50)")
+ax.set_xlabel("False Positive Rate", fontsize=12, fontweight="bold")
+ax.set_ylabel("True Positive Rate", fontsize=12, fontweight="bold")
+ax.set_title("ROC Curve — Micro-Average (Tüm Sınıflar)", fontsize=14, fontweight="bold", pad=15)
+ax.legend(loc="lower right", fontsize=10)
+ax.spines["top"].set_visible(False)
+ax.spines["right"].set_visible(False)
+ax.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+
+# COMMAND ----------
+
+# MAGIC %md
 # MAGIC ## 📋 Özet İstatistikler
 
 # COMMAND ----------
@@ -333,7 +386,7 @@ print("-" * 60)
 print("  ML Model Sonuçları:")
 print("-" * 60)
 for name, metrics in results.items():
-    print(f"    {name:25s} | Acc: {metrics['accuracy']:.4f} | F1: {metrics['f1_score']:.4f}")
+    print(f"    {name:25s} | Acc: {metrics['accuracy']:.4f} | F1: {metrics['f1_score']:.4f} | AUC: {metrics['auc_roc']:.4f}")
 print("=" * 60)
 
 # COMMAND ----------

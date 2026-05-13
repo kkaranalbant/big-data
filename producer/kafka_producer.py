@@ -1,3 +1,4 @@
+import os
 import pandas as pd
 import json
 import time
@@ -6,6 +7,10 @@ from kafka import KafkaProducer
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# Saniyede gönderilecek mesaj sayısı (docker-compose SEND_RATE env ile ayarlanabilir)
+SEND_RATE = int(os.environ.get("SEND_RATE", 100))
+SLEEP_BETWEEN = 1.0 / SEND_RATE
 
 def create_producer():
     while True:
@@ -28,10 +33,11 @@ def main():
     df_combined['InvoiceDate'] = df_combined['InvoiceDate'].astype(str)
     df_combined['Customer ID'] = df_combined['Customer ID'].astype(str)
     
-    logger.info(f"Toplam {len(df_combined)} satır yüklendu!")
-    
+    logger.info(f"Toplam {len(df_combined)} satır yüklendi!")
+    logger.info(f"Gönderim hızı: {SEND_RATE} mesaj/saniye")
+
     producer = create_producer()
-    
+
     for idx, row in df_combined.iterrows():
         message = {
             "timestamp": row['InvoiceDate'],
@@ -43,12 +49,12 @@ def main():
             "price": float(row['Price']) if pd.notna(row['Price']) else 0,
             "country": str(row['Country'])
         }
-        
+
         producer.send('retail-topic', value=message)
-        
+        time.sleep(SLEEP_BETWEEN)
+
         if idx % 1000 == 0:
             logger.info(f"{idx} mesaj gönderildi")
-            time.sleep(0.1)
 
 if __name__ == "__main__":
     main()

@@ -28,52 +28,44 @@ cd big-data
 
 ### 2. Veri Setini İndir
 
-UCI Repository'den veriyi indir:
-👉 https://archive.ics.uci.edu/dataset/502/online+retail+ii
-
-İndirilen `online_retail_II.xlsx` dosyasını `data/` klasörüne koy:
+UCI Repository'den `online_retail_II.xlsx` dosyasını indirip `data/` klasörüne koy:
 
 ```bash
 cp ~/Downloads/online_retail_II.xlsx data/
-```
-
-### 3. Docker Servislerini Başlat
-
-```bash
-docker compose up -d
-```
-
-İlk seferinde imajlar indirileceği için **5-10 dakika** sürebilir.
-
-Servislerin çalıştığını kontrol et:
-
-```bash
-docker compose ps
-```
-
-Şu servislerin **Up** olması lazım:
-
-```
-kafka       ✅
-zookeeper   ✅
-spark       ✅
-mlflow      ✅
-producer    ✅
 ```
 
 ---
 
 ## Pipeline'ı Çalıştırma (Sırayla)
 
-### Adım 1 — Kafka Producer (Otomatik Başlar)
-
-Producer Docker ile otomatik başlar. Logları kontrol et:
+### Adım 1 — Docker servislerini başlat
 
 ```bash
-docker compose logs producer
+docker compose up -d
 ```
 
-Şunu görmelisin:
+İlk çalıştırmada imajlar indirileceği için 5-10 dakika sürebilir. Tüm servislerin ayağa kalktığını kontrol et:
+
+```bash
+docker compose ps
+```
+
+```
+kafka       Up
+zookeeper   Up
+spark       Up
+mlflow      Up
+producer    Up
+```
+
+### Adım 2 — Kafka Producer (otomatik başlar)
+
+Producer, `docker compose up` ile birlikte otomatik olarak Kafka'ya veri göndermeye başlar. Logları kontrol etmek için:
+
+```bash
+docker compose logs -f producer
+```
+
 ```
 INFO: Kafka'ya bağlandı!
 INFO: 1000 mesaj gönderildi
@@ -81,60 +73,64 @@ INFO: 2000 mesaj gönderildi
 ...
 ```
 
-### Adım 2 — Spark Streaming (Yeni Terminal)
+### Adım 3 — Spark Structured Streaming (yeni terminal)
+
+Kafka'dan gelen veriyi okuyup Delta Lake Bronze katmanına yazar. Bu terminal açık kaldığı sürece streaming devam eder.
 
 ```bash
 docker exec spark /opt/spark/bin/spark-submit \
   --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0,io.delta:delta-spark_2.12:3.2.0 \
-  /notebooks/spark_streaming.py
+  /notebooks/step3_spark_streaming.py
 ```
 
-> ⚠️ Bu terminal **açık kalmalı** — streaming devam ediyor demektir.
+### Adım 4 — Silver & Gold Katmanları / Feature Engineering (yeni terminal)
 
-### Adım 3 — Silver & Gold Katmanları (Yeni Terminal)
+Bronze veriyi temizleyip Silver katmanına yazar, ardından RFM özelliklerini hesaplayarak Gold katmanını oluşturur.
 
 ```bash
 docker exec spark /opt/spark/bin/spark-submit \
   --packages io.delta:delta-spark_2.12:3.2.0 \
-  /notebooks/silver_gold.py
+  /notebooks/step4_silver_gold.py
 ```
 
-Beklenen çıktı:
 ```
 Bronze satır sayısı: 824364
 Silver satır sayısı: 779423
 Gold satır sayısı: 5878
-Silver ve Gold katmanları hazır!
 ```
 
-### Adım 4 — EDA
+### Adım 5 — EDA — Keşifsel Veri Analizi
 
 ```bash
-docker exec spark pip install matplotlib pandas
+docker exec spark pip install matplotlib pandas openpyxl
 docker exec spark /opt/spark/bin/spark-submit \
   --packages io.delta:delta-spark_2.12:3.2.0 \
-  /notebooks/eda.py
+  /notebooks/step5_eda.py
 ```
 
-### Adım 5 — ML Modelleri + MLflow
+Üretilen görseller: `notebooks/null_analysis.png`, `notebooks/eda_dashboard.png`
+
+### Adım 6 — ML Modelleri + MLflow
+
+5 farklı model eğitilir, MLflow'a loglanır, karşılaştırma ve ROC grafikleri üretilir.
 
 ```bash
 docker exec spark pip install scikit-learn mlflow
 docker exec spark /opt/spark/bin/spark-submit \
   --packages io.delta:delta-spark_2.12:3.2.0 \
-  /notebooks/ml_models.py
+  /notebooks/step6_ml_models.py
 ```
 
-### Adım 6 — Dashboard (Databricks)
+Üretilen görseller: `notebooks/model_comparison.png`, `notebooks/feature_importance.png`, `notebooks/roc_curve.png`
 
-Görselleştirme **Databricks** üzerinde yapılmaktadır.
+### Adım 7 — Dashboard — Databricks
 
-1. `notebooks/databricks_dashboard.py` dosyasını Databricks workspace'inize import edin
-2. Cluster'ınıza bağlayın
-3. Delta Lake tablo yollarını (`SILVER_PATH`, `GOLD_PATH`) ortamınıza göre güncelleyin
-4. Notebook'u çalıştırın
+1. `notebooks/step7_dashboard.py` dosyasını Databricks workspace'e import et
+2. Cluster'a bağla
+3. `SILVER_PATH` ve `GOLD_PATH` değişkenlerini kendi ortamına göre güncelle
+4. Notebook'u çalıştır
 
-> 📊 Notebook 7 farklı görselleştirme içerir: Model Comparison, Feature Importance, Segment Distribution, Top 10 Countries, Hourly Trend, Monthly Trend ve Confusion Matrix.
+8 görselleştirme içerir: Model Comparison, Feature Importance, Segment Distribution, Top 10 Countries, Hourly Trend, Monthly Trend, Confusion Matrix, ROC Curve.
 
 ---
 
@@ -159,11 +155,11 @@ big-data/
 │   ├── Dockerfile
 │   └── kafka_producer.py           # Kafka'ya veri gönderir
 ├── notebooks/
-│   ├── spark_streaming.py          # Adım 2: Kafka → Delta Bronze
-│   ├── silver_gold.py              # Adım 3: Bronze → Silver → Gold
-│   ├── eda.py                      # Adım 4: Keşifsel veri analizi
-│   ├── ml_models.py                # Adım 5: 5 ML modeli + MLflow
-│   └── databricks_dashboard.py     # Adım 6: Databricks görselleştirme
+│   ├── step3_spark_streaming.py    # Adım 3: Kafka → Delta Bronze
+│   ├── step4_silver_gold.py        # Adım 4: Bronze → Silver → Gold (Feature Engineering)
+│   ├── step5_eda.py                # Adım 5: Keşifsel veri analizi + eksik değer
+│   ├── step6_ml_models.py          # Adım 6: 5 ML modeli + MLflow + AUC-ROC
+│   └── step7_dashboard.py          # Adım 7: Databricks görselleştirme (8 grafik)
 ├── delta/                          # Delta Lake verileri (otomatik oluşur)
 │   ├── bronze/
 │   ├── silver/
@@ -192,22 +188,24 @@ online_retail_II.xlsx
                               ↓
          [5 ML Modeli - Sklearn + MLflow Tracking]
                               ↓
-               [Databricks Dashboard - 7 Grafik]
+               [Databricks Dashboard - 8 Grafik]
 ```
 
 ---
 
 ## ML Modelleri ve Sonuçlar
 
-| Model | Accuracy | F1 Score |
-|-------|----------|----------|
-| Logistic Regression | 99.83% | 99.83% |
-| Decision Tree | 99.49% | 99.48% |
-| Random Forest | 99.49% | 99.49% |
-| Gradient Boosting | 99.49% | 99.49% |
-| Linear SVC | 99.40% | 99.40% |
+| Model | Accuracy | F1 Score | AUC-ROC |
+|-------|----------|----------|---------|
+| Logistic Regression | 99.83% | 99.83% | ~1.000 |
+| Decision Tree | 99.49% | 99.48% | ~1.000 |
+| Random Forest | 99.49% | 99.49% | ~1.000 |
+| Gradient Boosting | 99.49% | 99.49% | ~1.000 |
+| Linear SVC | 99.40% | 99.40% | — |
 
-**En iyi model:** Logistic Regression
+**En iyi model:** Logistic Regression  
+**Değerlendirme metrikleri:** Accuracy, F1, Precision, Recall, AUC-ROC  
+**Üretilen görseller:** model_comparison.png, feature_importance.png, roc_curve.png
 
 ---
 

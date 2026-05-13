@@ -32,6 +32,7 @@ services:
       - ./data:/data
     environment:
       KAFKA_BROKER: kafka:29092
+      SEND_RATE: 100        # saniyede gönderilecek mesaj sayısı (10-1000 arası)
 
   spark:
     image: apache/spark:3.5.0
