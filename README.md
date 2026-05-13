@@ -28,7 +28,10 @@ cd big-data
 
 ### 2. Veri Setini İndir
 
-UCI Repository'den `online_retail_II.xlsx` dosyasını indirip `data/` klasörüne koy:
+UCI Repository'den veriyi indir:
+👉 https://archive.ics.uci.edu/dataset/502/online+retail+ii
+
+İndirilen `online_retail_II.xlsx` dosyasını `data/` klasörüne koy:
 
 ```bash
 cp ~/Downloads/online_retail_II.xlsx data/
